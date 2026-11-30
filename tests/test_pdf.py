@@ -5,12 +5,13 @@ import pytest
 from pidkg.pdf import probe_pdf, render_page, rotate_norm_bbox, text_runs, tile_grid
 
 
-def _write_pdf(path, content: bytes, with_font: bool) -> None:
+def _write_pdf(path, content: bytes, with_font: bool, rotate: int = 0) -> None:
     """Write a minimal one-page PDF with the given content stream."""
     objs = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Contents 4 0 R"
+        + (b" /Rotate %d" % rotate if rotate else b"")
         + (b" /Resources << /Font << /F1 5 0 R >> >>" if with_font else b"") + b" >>",
         b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
     ]
@@ -100,6 +101,55 @@ def test_text_runs_have_positions(vector_text_pdf):
     for r in runs:
         x0, y0, x1, y1 = r["bbox"]
         assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
+
+
+def test_text_runs_follow_the_pages_own_rotation(tmp_path):
+    """A page stored sideways (/Rotate 90) must give boxes on the upright page."""
+    text = b"BT /F1 10 Tf 100 300 Td (FIT-0502) Tj ET\n"
+    flat, turned = tmp_path / "flat.pdf", tmp_path / "turned.pdf"
+    _write_pdf(flat, text, with_font=True)
+    _write_pdf(turned, text, with_font=True, rotate=90)
+    (a,) = text_runs(str(flat), 1)
+    (b,) = text_runs(str(turned), 1)
+    assert a["text"] == b["text"] == "FIT-0502"
+    assert b["bbox"] == pytest.approx(rotate_norm_bbox(a["bbox"], 90), abs=1e-3)
+    x0, y0, x1, y1 = b["bbox"]
+    assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
+    assert y1 - y0 > x1 - x0  # reads vertically once the page is upright
+    # An extra render rotation is applied on top of the page's own.
+    (c,) = text_runs(str(turned), 1, rotation=90)
+    assert c["bbox"] == pytest.approx(rotate_norm_bbox(a["bbox"], 180), abs=1e-3)
+
+
+def test_text_runs_keep_vertical_text_together(tmp_path):
+    """Text drawn sideways comes out as one run, with spaces, not letter by letter."""
+    text = (b"BT /F1 10 Tf 0 1 -1 0 300 100 Tm (DRAIN STAGE 3) Tj ET\n"
+            b"BT /F1 10 Tf 100 500 Td (TK-100) Tj ET\n")
+    p = tmp_path / "vertical.pdf"
+    _write_pdf(p, text, with_font=True)
+    runs = {r["text"]: r["bbox"] for r in text_runs(str(p), 1)}
+    assert set(runs) == {"DRAIN STAGE 3", "TK-100"}
+    x0, y0, x1, y1 = runs["DRAIN STAGE 3"]
+    assert y1 - y0 > x1 - x0
+
+
+def test_norm_to_page_point_inverts_page_bbox_to_norm(tmp_path):
+    import pypdfium2 as pdfium
+
+    from pidkg.pdf import norm_to_page_point, page_bbox_to_norm
+
+    p = tmp_path / "turned.pdf"
+    _write_pdf(p, b"BT /F1 10 Tf 100 300 Td (X) Tj ET\n", with_font=True, rotate=90)
+    pdf = pdfium.PdfDocument(str(p))
+    try:
+        page = pdf[0]
+        for extra in (0, 90, 180, 270):
+            x0, y0, x1, y1 = page_bbox_to_norm(page, (100, 300, 180, 320), extra)
+            pts = [norm_to_page_point(page, x, y, extra) for x, y in ((x0, y0), (x1, y1))]
+            assert sorted(round(v) for v in (pts[0][0], pts[1][0])) == [100, 180]
+            assert sorted(round(v) for v in (pts[0][1], pts[1][1])) == [300, 320]
+    finally:
+        pdf.close()
 
 
 def test_tile_grid_covers_image_with_overlap():
