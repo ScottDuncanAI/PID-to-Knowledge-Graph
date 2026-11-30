@@ -195,21 +195,92 @@ def rotate_norm_bbox(b: list[float], rotation: int) -> list[float]:
     return [round(min(a, c), 4), round(min(b2, d), 4), round(max(a, c), 4), round(max(b2, d), 4)]
 
 
+def upright_rotation(page, rotation: int = 0) -> int:
+    """Clockwise rotation from PDF user space to the upright page.
+
+    ``rotation`` is the extra rotation applied at render time; the page's own
+    /Rotate entry comes on top of it, because pdfium renders with both while
+    text and object coordinates ignore both.
+    """
+    return (page.get_rotation() + rotation) % 360
+
+
+def page_bbox_to_norm(page, box: tuple[float, float, float, float], rotation: int = 0) -> list[float]:
+    """Map a box in PDF user space (left, bottom, right, top) to a normalized bbox on the upright page."""
+    l0, b0, r0, t0 = page.get_bbox()
+    uw, uh = max(r0 - l0, 1e-6), max(t0 - b0, 1e-6)
+    l, b, r, t = box
+    norm = [(l - l0) / uw, 1 - (t - b0) / uh, (r - l0) / uw, 1 - (b - b0) / uh]
+    return rotate_norm_bbox(norm, upright_rotation(page, rotation))
+
+
+def unrotate_norm_point(x: float, y: float, rotation: int) -> tuple[float, float]:
+    """Inverse of :func:`rotate_norm_bbox` for one point: upright page -> unrotated page."""
+    if rotation == 90:
+        return y, 1 - x
+    if rotation == 180:
+        return 1 - x, 1 - y
+    if rotation == 270:
+        return 1 - y, x
+    return x, y
+
+
+def norm_to_page_point(page, x: float, y: float, rotation: int = 0) -> tuple[float, float]:
+    """Inverse of :func:`page_bbox_to_norm` for one point: upright normalized -> PDF user space."""
+    u, v = unrotate_norm_point(x, y, upright_rotation(page, rotation))
+    l0, b0, r0, t0 = page.get_bbox()
+    return l0 + u * (r0 - l0), t0 - v * (t0 - b0)
+
+
 def text_runs(pdf_path: str, page_no: int, rotation: int = 0) -> list[dict]:
-    """Text-layer runs with normalized bboxes on the (rotated) page."""
+    """Text-layer runs with normalized bboxes on the upright page.
+
+    ``rotation`` is the clockwise rotation the page was rendered with; the
+    page's own /Rotate entry is added to it. Characters are grouped into runs
+    by text direction and adjacency, so text that reads vertically comes out
+    as words and lines, not as single letters.
+    """
     pdf = pdfium.PdfDocument(pdf_path)
     try:
         page = pdf[page_no - 1]
-        w, h = page.get_size()
         tp = page.get_textpage()
-        runs = []
-        for i in range(tp.count_rects()):
-            l, b, r, t = tp.get_rect(i)
-            txt = (tp.get_text_bounded(l, b, r, t) or "").strip()
-            if not txt:
+        runs: list[dict] = []
+        cur: Optional[dict] = None
+        spaced = False
+
+        def flush() -> None:
+            if cur and cur["text"].strip():
+                runs.append({"text": cur["text"].strip(),
+                             "bbox": page_bbox_to_norm(page, tuple(cur["box"]), rotation),
+                             "conf": 1.0})
+
+        for i in range(tp.count_chars()):
+            ch = chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i))
+            l, b, r, t = tp.get_charbox(i, loose=True)
+            if ch.isspace() or not ch.isprintable() or r - l <= 0 or t - b <= 0:
+                spaced = spaced or ch == " "
                 continue
-            norm = [l / w, 1 - t / h, r / w, 1 - b / h]
-            runs.append({"text": txt, "bbox": rotate_norm_bbox(norm, rotation), "conf": 1.0})
+            quarter = round(pdfium_c.FPDFText_GetCharAngle(tp.raw, i) / (math.pi / 2)) % 4
+            # Along the baseline (lo, hi) and across it (p_lo, p_hi), in PDF user space.
+            lo, hi, p_lo, p_hi = (l, r, b, t) if quarter % 2 == 0 else (b, t, l, r)
+            if cur is not None and cur["quarter"] == quarter:
+                size = cur["size"]
+                gap = max(lo - cur["hi"], cur["lo"] - hi)
+                off = abs((p_lo + p_hi) / 2 - cur["centre"])
+                if -0.8 * size <= gap <= 0.6 * size and off <= 0.5 * size:
+                    if spaced or gap > 0.2 * size:
+                        cur["text"] += " "
+                    cur["text"] += ch
+                    box = cur["box"]
+                    cur["box"] = [min(box[0], l), min(box[1], b), max(box[2], r), max(box[3], t)]
+                    cur.update(lo=lo, hi=hi, centre=(p_lo + p_hi) / 2, size=max(size, p_hi - p_lo))
+                    spaced = False
+                    continue
+            flush()
+            cur = {"text": ch, "box": [l, b, r, t], "quarter": quarter, "lo": lo, "hi": hi,
+                   "centre": (p_lo + p_hi) / 2, "size": p_hi - p_lo}
+            spaced = False
+        flush()
         return runs
     finally:
         pdf.close()

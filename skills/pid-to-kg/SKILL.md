@@ -114,7 +114,24 @@ Stop when there are no errors and every warning has been checked.
 
 ```bash
 python scripts/crop.py <work> --page 5 --bbox 0.40 0.20 0.55 0.35   # zoomed view of a region
+python scripts/overlay.py <work> --pages 5                           # the extraction drawn on the sheet
 ```
+
+`overlay.py` draws every extracted entity on the page, in a colour per kind, with its extracted text beside it. It writes four files per page to `<work>/overlay/`:
+
+- `page_NN.pdf`: the source page, still vector, with the overlay; the labels are searchable text
+- `page_NN.html`: a viewer with zoom, layer switches and the full record of whatever is clicked
+- `page_NN.png`: the overlay on the full-resolution render
+- `page_NN_check.md`: each extracted tag compared with the text printed inside its box
+
+Use it to check an extraction yourself and to give the user something to review. Read `page_NN_check.md` first:
+
+- **Text printed outside the box** is normal for a valve tagged by a separate bubble or equipment tagged in a data table; otherwise the `bbox` is misplaced.
+- **Not printed** means the tag does not appear on the page as extracted, which usually is a misread. Look again.
+- **Printed tags not in the extraction** are tag-like texts the extraction never mentions: possible misses.
+- **A box much larger than its peers** is a `bbox` slip.
+
+The text check needs a text layer or OCR hints; without them the overlay shows positions only. Lines and signals have no geometry in the extraction, so they are drawn as straight lines from box centre to box centre. They show exactly what the extraction joins to what, not the pipe route, so a line cutting across the sheet to the wrong item is a connectivity error to look at. `--route` makes process lines follow the drawn linework instead; use it only to make a page easier to read, because a plausible-looking route can hide a wrong connection.
 
 ### 8. Report
 Tell the user:

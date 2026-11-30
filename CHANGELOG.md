@@ -40,4 +40,7 @@ First release.
   - untagged gauges (`function`);
   - valve-type codes kept out of loops;
   - P&ID detail preferred over PFD shortcuts.
+- `overlay.py` draws a page extraction on the drawing for review, as a vector PDF with searchable labels, an interactive HTML viewer and a PNG. It compares each extracted tag with the text printed in its box and marks printed tags the extraction never mentions. Process lines and signals are plain straight lines from box centre to box centre, so wrong connections stand out; `--route` makes process lines follow the drawn linework instead.
+- ISA tags with six-digit loop numbers (`FIT-040141`) are parsed, so their control loops are built.
+- Text-layer hints are placed correctly on pages stored sideways (`/Rotate`), and text that reads vertically is kept together instead of being split into single letters.
 - Tested on three real plants: two vector drawing sets with outlined text and one scanned set.

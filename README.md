@@ -85,6 +85,8 @@ The scripts turn Claude's readings into one connected knowledge graph:
 
 A QA report then lists anything doubtful: a sensor with no location, an off-page connector with no partner, a tag OCR saw that Claude didn't record. Claude re-checks each one on the drawing and rebuilds until the report is clean.
 
+To check a sheet yourself, ask Claude for an overlay. It draws everything that was extracted on top of the drawing, in a colour per kind and with the extracted text beside each item, as a PDF and as an interactive page you can zoom, filter and click. It also compares each extracted tag with the text printed at that spot and lists the ones that differ.
+
 ### 4. Asking questions
 
 - `summary.md` is a readable overview to give an LLM as context.
@@ -102,8 +104,9 @@ A QA report then lists anything doubtful: a sensor with no location, an off-page
 | `graph.duckdb` | The same graph as a [DuckDB](https://duckdb.org) database file, for SQL queries, including recursive upstream and downstream searches |
 | `graph.dexpi.xml` | The plant in [DEXPI](https://dexpi.org) 2.0.1 native XML, the industry standard for exchanging P&ID data. It is checked against the official schema and the DEXPI model, and written only if it passes |
 | `dexpi_export_report.md` | The DEXPI validation result, and every item DEXPI could not represent or that had to be added to fit its model |
+| `overlay/page_NN.pdf`, `.html` | On request: the extraction drawn on the sheet, for checking it against the drawing. `page_NN_check.md` lists extracted tags that do not match the printed text. |
 
-All six files are produced by every conversion; there is nothing extra to ask for.
+The first six files are produced by every conversion; there is nothing extra to ask for. The overlay is made on request.
 
 **About the DEXPI file.** It carries equipment, piping connectivity, valves, instruments, signals and control loops. It has no drawing graphics, so CAD tools will not redraw it as a P&ID. DEXPI connects pipes to nozzles, and drawings rarely number nozzles, so the exporter adds nozzles (and tees where lines join) and lists each one in the report. Facts DEXPI has no place for, such as interlock meaning, cascade roles, drawing sheets and confidence scores, stay in `graph.json` and are listed in the report. If the file ever fails validation, no `graph.dexpi.xml` is left in the folder, so an outdated copy cannot be mistaken for the current build.
 
@@ -118,8 +121,8 @@ skills/pid-to-kg/
   SKILL.md                    workflow Claude follows
   references/                 extraction procedure, ISA-5.1 guide, symbol guide, ontology, JSON schemas
   references/dexpi/2.0.1/     official DEXPI schema and model files, used offline for validation
-  scripts/                    probe, render, hints, build, query, export, eval, crop
-  scripts/pidkg/              library: models, ISA parsing, builder, loops, QA, storage, summary
+  scripts/                    probe, render, hints, build, query, export, eval, crop, overlay
+  scripts/pidkg/              library: models, ISA parsing, builder, loops, QA, storage, summary, overlay
   scripts/pidkg/dexpi/        DEXPI mapping, XML writer, validator and export report
 docs/                         README diagram
 tests/                        pytest suite with a synthetic two-sheet plant and synthetic PDFs
