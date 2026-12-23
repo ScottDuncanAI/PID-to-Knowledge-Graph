@@ -80,6 +80,7 @@ class GraphBuilder:
         self._page_ids: dict[int, dict[str, str]] = defaultdict(dict)
         # (page, normalized tag) -> sheet suffix for tags reused by different items
         self.scopes: dict[tuple[int, str], str] = {}
+        self.loop_names: dict[tuple[int, str], str] = {}
         self._drawing_of_sheet: dict[str, Optional[str]] = {}
 
     # ------------------------------------------------------------------ utils
@@ -230,7 +231,7 @@ class GraphBuilder:
             if isa and not _isa_valve_tag(isa):
                 isa = None
             if isa and (actuated or kind == "relief_valve"):
-                key = normalize_tag(c.loop) or isa.loop_key
+                key = normalize_tag(c.loop) or self.loop_names.get((page, tag)) or isa.loop_key
                 attrs.update(isa_letters=isa.letters, variable=isa.variable, role=isa.role,
                              loop_key=f"{key}@{scope}" if scope else key)
             elif c.loop:
@@ -257,7 +258,7 @@ class GraphBuilder:
             scope = self.scopes.get((page, ntag))
             base = f"{ntag}@{scope}" if scope else ntag
             gid = self._unique(page, base, ins.id, sheet_id, ins.bbox)
-            loop = ins.loop
+            loop = ins.loop or self.loop_names.get((page, ntag))
             dup = gid[len(base):]  # '#2' for a second item with the same tag on this sheet
             if scope or dup:
                 isa = parse_isa_tag(ntag)
@@ -687,7 +688,7 @@ def build_graph(pages: Iterable[PageExtraction], plant_id: str, plant_name: str,
                 source_file: Optional[str] = None) -> KnowledgeGraph:
     pages = list(pages)
     b = GraphBuilder(plant_id, plant_name, source_file)
-    b.scopes = tag_scopes(pages)
+    b.scopes, b.loop_names = tag_scopes(pages)
     for (page, tag), scope in sorted(b.scopes.items()):
         b.issue("info", "tag_reused",
                 f"'{tag}' identifies different items on different sheets; kept as "
@@ -704,7 +705,7 @@ def build_graph(pages: Iterable[PageExtraction], plant_id: str, plant_name: str,
     return b.finalize()
 
 
-def tag_scopes(pages: list[PageExtraction]) -> dict[tuple[int, str], str]:
+def tag_scopes(pages: list[PageExtraction]) -> tuple[dict[tuple[int, str], str], dict[tuple[int, str], str]]:
     """Find instrument tags that are reused for different instruments on different sheets.
 
     ISA tags should be unique plant-wide, and an instrument drawn on two sheets
@@ -712,9 +713,18 @@ def tag_scopes(pages: list[PageExtraction]) -> dict[tuple[int, str], str]:
     per unit. Instruments are compared by loop group: if the same loop group
     senses disjoint process locations on two sheets (different equipment or
     different pipe runs), every tag of that group on those sheets is scoped to
-    its sheet. Returns {(page, normalized tag): sheet suffix}.
+    its sheet.
+
+    Parallel trains look similar but are not reuse: TT-201A on one sheet and
+    TT-201B on another share a loop number, yet no printed tag repeats. Those
+    tags keep their names and only their loops are kept apart, as T-201A and
+    T-201B.
+
+    Returns ({(page, normalized tag): sheet suffix}, {(page, normalized tag): loop key}).
     """
-    signature: dict[str, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
+    # Sensors are compared with sensors and valves with valves: one loop often has
+    # its transmitter on one sheet and its valve on another.
+    signature: dict[str, dict[tuple[str, int], set[str]]] = defaultdict(lambda: defaultdict(set))
     members: dict[str, dict[int, list[str]]] = defaultdict(lambda: defaultdict(list))
     suffix: dict[int, str] = {}
     for p in pages:
@@ -749,7 +759,7 @@ def tag_scopes(pages: list[PageExtraction]) -> dict[tuple[int, str], str]:
             isa = parse_isa_tag(t)
             key = normalize_tag(ins.loop) or (isa.loop_key if isa else t)
             members[key][p.page].append(t)
-            signature[key][p.page] |= where(ins.id, ins.measures)
+            signature[key]["sensor", p.page] |= where(ins.id, ins.measures)
         for c in p.components:
             t = normalize_tag(c.tag)
             isa = parse_isa_tag(t) if t else None
@@ -757,7 +767,7 @@ def tag_scopes(pages: list[PageExtraction]) -> dict[tuple[int, str], str]:
             if isa and actuated:
                 key = normalize_tag(c.loop) or isa.loop_key
                 members[key][p.page].append(t)
-                signature[key][p.page] |= where(c.id, None)
+                signature[key]["valve", p.page] |= where(c.id, None)
 
     # Equipment: the same printed tag on two P&ID sheets is one item unless the
     # equipment it connects to is disjoint AND neither sheet points at the
@@ -810,6 +820,7 @@ def tag_scopes(pages: list[PageExtraction]) -> dict[tuple[int, str], str]:
     for p in pages:
         eq_tags[p.page] = {normalize_tag(e.tag) for e in p.equipment if e.tag}
     scopes: dict[tuple[int, str], str] = {}
+    loop_names: dict[tuple[int, str], str] = {}
     for tag, per_page in eq_sig.items():
         located = [pg for pg, s in per_page.items() if s]
         for a in located:
@@ -825,12 +836,21 @@ def tag_scopes(pages: list[PageExtraction]) -> dict[tuple[int, str], str]:
                 scopes[(b, tag)] = suffix[b]
     for key, per_page in signature.items():
         located = [pg for pg, s in per_page.items() if s]
-        clash = {pg for a in located for b in located if a != b
-                 and per_page[a].isdisjoint(per_page[b]) for pg in (a, b)}
-        for pg in clash:
+        pairs = {(a[1], b[1]) for a in located for b in located if a[0] == b[0] and a[1] < b[1]
+                 and per_page[a].isdisjoint(per_page[b])}
+        reused = {pg for a, b in pairs if set(members[key][a]) & set(members[key][b]) for pg in (a, b)}
+        for pg in {pg for pair in pairs for pg in pair}:
+            if pg in reused:
+                for t in members[key][pg]:
+                    scopes[(pg, t)] = suffix[pg]
+                continue
+            letters = {isa.suffix for isa in map(parse_isa_tag, members[key][pg]) if isa}
+            train = letters.pop() if len(letters) == 1 else ""
+            taken = any(train == isa.suffix for other in members[key] if other != pg
+                        for isa in map(parse_isa_tag, members[key][other]) if isa)
             for t in members[key][pg]:
-                scopes[(pg, t)] = suffix[pg]
-    return scopes
+                loop_names[(pg, t)] = f"{key}{train}" if train and not taken else f"{key}@{suffix[pg]}"
+    return scopes, loop_names
 
 
 # ------------------------------------------------------------------- helpers

@@ -162,3 +162,53 @@ def test_pfd_flow_does_not_shadow_pid_detail():
     feeds = {(e.source, e.target): e.attributes.get("view") for e in kg.edges if e.type == "FEEDS"}
     assert ("TK-1", "P-1") in feeds and feeds[("TK-1", "P-1")] is None
     assert ("TK-1", "TK-2") not in feeds  # PFD shortcut already covered by the P&ID path
+
+
+def train(n, letter, **kw):
+    r = f"R-201{letter}"
+    return page(n, f"D-{n}", equipment=[{"id": r, "tag": r, "kind": "reactor"}],
+                instruments=[{"id": t, "tag": t, "measures": {"item": r}, **kw}
+                             for t in (f"TT-201{letter}", f"TIC-201{letter}")])
+
+
+def test_parallel_trains_keep_their_tags_and_separate_loops():
+    kg = build_graph([train(1, "A"), train(2, "B")], "t", "t")
+    assert {n.id for n in kg.nodes if n.type == "Instrument"} == {"TT-201A", "TIC-201A", "TT-201B", "TIC-201B"}
+    assert "tag_reused" not in codes(kg)
+    assert {t: node(kg, t).attributes["loop_key"] for t in ("TT-201A", "TIC-201B")} == {
+        "TT-201A": "T-201A", "TIC-201B": "T-201B"}
+
+
+def test_redundant_sensors_on_one_vessel_stay_in_one_loop():
+    p = page(1, "S-1", equipment=[{"id": "R1", "tag": "R-1", "kind": "reactor"}],
+             instruments=[{"id": t, "tag": t, "measures": {"item": "R1"}} for t in ("TT-5A", "TT-5B", "TIC-5")])
+    kg = build_graph([p], "t", "t")
+    assert {n.attributes["loop_key"] for n in kg.nodes if n.type == "Instrument"} == {"T-5"}
+
+
+def test_reused_suffixed_tag_is_still_split():
+    second = train(2, "A").model_dump(by_alias=True)
+    second["equipment"][0].update(id="R-9", tag="R-9")
+    for i in second["instruments"]:
+        i["measures"]["item"] = "R-9"
+    kg = build_graph([train(1, "A"), PageExtraction.model_validate(second)], "t", "t")
+    assert "tag_reused" in codes(kg)
+    assert {"TT-201A@D-1", "TT-201A@D-2"} <= {n.id for n in kg.nodes}
+
+
+def test_explicit_loop_still_wins():
+    kg = build_graph([train(1, "A", loop="T-900"), train(2, "B")], "t", "t")
+    assert node(kg, "TT-201A").attributes["loop_key"] == "T-900"
+
+
+def test_loop_with_sensor_and_valve_on_different_sheets_stays_whole():
+    a = page(1, "D-1", equipment=[{"id": "E1", "tag": "E-302", "kind": "heat_exchanger"}],
+             instruments=[{"id": "LT", "tag": "LT-302", "measures": {"item": "E1"}},
+                          {"id": "LIC", "tag": "LIC-302", "location": "dcs"}])
+    b = page(2, "D-2", equipment=[{"id": "P1", "tag": "P-302", "kind": "pump"}, {"id": "T1", "tag": "TK-301", "kind": "tank"}],
+             instruments=[{"id": "LIC", "tag": "LIC-302", "location": "dcs"}],
+             components=[{"id": "LV", "tag": "LV-302", "kind": "control_valve"}],
+             lines=[{"id": "L1", "from": "P1", "to": "T1", "path": ["LV"]}])
+    kg = build_graph([a, b], "t", "t")
+    assert "tag_reused" not in codes(kg)
+    assert {node(kg, t).attributes["loop_key"] for t in ("LT-302", "LIC-302", "LV-302")} == {"L-302"}
