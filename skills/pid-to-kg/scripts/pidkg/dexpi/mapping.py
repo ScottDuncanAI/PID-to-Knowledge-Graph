@@ -162,7 +162,12 @@ class Mapper:
                     self.warn("unclassified_equipment", f"{n.label} (kind: {n.kind})")
             elif n.type == "Component":
                 simple = COMPONENT_DEXPI.get(n.kind or "", UNCLASSIFIED_COMPONENT)
-                o = self.obj(simple, n.id).set("PipingComponentName", n.tag or n.name)
+                o = self.obj(simple, n.id)
+                # Relief devices, flame arrestors and unclassified items have no name property.
+                if "PipingComponentName" in self.mm.props(o.type):
+                    o.set("PipingComponentName", n.tag or n.name)
+                elif n.tag or n.name:
+                    self.warn("component_name_not_represented", n.tag or n.name)
                 self.objs[n.id] = o
                 self.node_outcomes[n.id] = TRANSFORMED if simple == UNCLASSIFIED_COMPONENT else MAPPED
                 if simple == UNCLASSIFIED_COMPONENT:

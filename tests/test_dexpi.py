@@ -252,3 +252,22 @@ def test_graph_dexpi_class_values_are_unchanged(mini_kg):
     assert GRAPH_COMPONENT_CLASS["blind"] == "Blind" and GRAPH_COMPONENT_CLASS["other"] == "PipingComponent"
     assert set(GRAPH_EQUIPMENT_CLASS) == set(EQUIPMENT_DEXPI)
     assert set(GRAPH_COMPONENT_CLASS) == set(COMPONENT_DEXPI)
+
+
+def test_tagged_components_of_every_kind_export(tmp_path):
+    """A tagged PSV used to stop the export: its DEXPI class has no name property."""
+    from pidkg.build import build_graph
+    from pidkg.models import PageExtraction
+
+    kinds = [k for k in COMPONENT_DEXPI if k != "other"]
+    page = PageExtraction.model_validate({
+        "page": 1, "sheet": {"drawing_number": "D-1"},
+        "equipment": [{"id": "V1", "tag": "V-1", "kind": "vessel"}, {"id": "V2", "tag": "V-2", "kind": "vessel"}],
+        "components": [{"id": f"C{i}", "tag": "PSV-101" if k == "relief_valve" else f"X-{i}", "kind": k}
+                       for i, k in enumerate(kinds)],
+        "lines": [{"id": "L1", "from": "V1", "to": "V2", "path": [f"C{i}" for i in range(len(kinds))]}]})
+    result = export_dexpi(build_graph([page], "t", "t"), tmp_path)
+    assert result.ok and (tmp_path / XML_NAME).exists()
+    assert b"PSV_101" in (tmp_path / XML_NAME).read_bytes()
+    assert "component_name_not_represented" in (tmp_path / REPORT_NAME).read_text(encoding="utf-8") or \
+        "no tag property" in (tmp_path / REPORT_NAME).read_text(encoding="utf-8")

@@ -32,6 +32,8 @@ First release.
 - Handling for problems found on real drawings:
   - the same tag on two items (`duplicate_tag`);
   - tags reused across sheets (`tag_reused`);
+  - parallel trains drawn on separate sheets: `TT-201A` and `TT-201B` keep their tags and get separate loops, `T-201A` and `T-201B`;
+  - relief valves, rupture discs, vacuum breakers and flame arrestors with tags no longer stop the DEXPI export;
   - off-page flags naming the wrong drawing (`off_page_reference_mismatch`);
   - revision suffixes on drawing numbers;
   - two revisions of one drawing in one PDF (`possible_duplicate_revision`);

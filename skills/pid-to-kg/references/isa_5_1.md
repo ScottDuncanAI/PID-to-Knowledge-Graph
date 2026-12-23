@@ -23,7 +23,7 @@ A summary of ANSI/ISA-5.1 *Instrumentation Symbols and Identification*, covering
 
 In a bubble the letters sit on the top line and the number on the bottom line. Read them together as one tag: `FIC` over `101` → `FIC-101`.
 
-The **loop** is identified by the first letter and the number: FE-101, FT-101, FIC-101 and FV-101 are all loop F-101.
+The **loop** is identified by the first letter and the number: FE-101, FT-101, FIC-101 and FV-101 are all loop F-101. When A and B trains are drawn on separate sheets and sense different equipment, the builder keeps their loops apart as T-201A and T-201B.
 
 ## 2. First letters (measured or initiating variable)
 

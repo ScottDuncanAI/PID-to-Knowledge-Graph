@@ -19,6 +19,7 @@ WARNING_TEXT = {
     "equipment_actuation_by_tag": "DEXPI has no direct link from a signal to this equipment. The target is identified by tag only",
     "actuated_item_not_operated_valve": "The actuated item is not an operated valve, so no valve link was written",
     "flow_direction_inferred": "Flow direction was inferred, not drawn. DEXPI records it as a normal direction",
+    "component_name_not_represented": "DEXPI has no tag property for this component class, so the tag is only in its id",
     "open_pipe_end": "A pipe end has no connected item",
     "connection_not_represented": "A process connection could not be written",
     "item_not_connected": "The item has no pipe connection and was placed in the 'unconnected_items' system",
