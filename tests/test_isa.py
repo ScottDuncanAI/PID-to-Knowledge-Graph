@@ -35,6 +35,9 @@ def test_normalize_tag(raw, expected):
     ("HS-1201", "hand_switch", "hand", "H-1201"),
     ("HS-R21", "hand_switch", "hand", "H-R21"),
     ("PI-A1", "indicator", "pressure", "P-A1"),
+    # Six-digit loop numbers (EPA Pahala WWTP drawings: FIT-040141, LIT-070186)
+    ("FIT-040141", "transmitter", "flow", "F-040141"),
+    ("TSH-040121", "switch", "temperature", "T-040121"),
 ])
 def test_parse_isa(tag, role, variable, loop):
     p = parse_isa_tag(tag)
