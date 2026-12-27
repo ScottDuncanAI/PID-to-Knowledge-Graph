@@ -213,7 +213,9 @@ class GraphBuilder:
 
         for c in ext.components:
             tag = normalize_tag(c.tag)
-            gid = self._unique(page, tag or f"P{page:02d}.{c.id}", c.id, sheet_id, c.bbox)
+            scope = self.scopes.get((page, tag)) if tag else None
+            base = f"{tag}@{scope}" if scope else (tag or f"P{page:02d}.{c.id}")
+            gid = self._unique(page, base, c.id, sheet_id, c.bbox)
             kind = _slug(c.kind)
             if kind not in COMPONENT_DEXPI:
                 self.issue("info", "unknown_kind", f"component kind '{c.kind}' not in vocabulary",
@@ -222,9 +224,6 @@ class GraphBuilder:
                                 normal_position=c.normal_position, size=c.size,
                                 loop=normalize_tag(c.loop)))
             isa = parse_isa_tag(tag) if tag else None
-            scope = self.scopes.get((page, tag)) if tag else None
-            if scope:
-                gid = self._unique(page, f"{tag}@{scope}", c.id, sheet_id, c.bbox)
             actuated = kind in ACTUATED_COMPONENT_KINDS or c.actuator not in (None, "manual", "none", "self")
             # Tagged manual/check valves (HV-103, CV-104) are not loop final elements, and
             # valve-type codes (KGV, BAV, PLV...) are not ISA loop tags at all.
@@ -232,8 +231,9 @@ class GraphBuilder:
                 isa = None
             if isa and (actuated or kind == "relief_valve"):
                 key = normalize_tag(c.loop) or self.loop_names.get((page, tag)) or isa.loop_key
+                dup = "" if attrs.get("loop") else gid[len(base):]
                 attrs.update(isa_letters=isa.letters, variable=isa.variable, role=isa.role,
-                             loop_key=f"{key}@{scope}" if scope else key)
+                             loop_key=f"{key}{'@' + scope if scope else ''}{dup}")
             elif c.loop:
                 attrs.update(loop_key=normalize_tag(c.loop), role="final_element")
             self._upsert(Node(
@@ -259,7 +259,8 @@ class GraphBuilder:
             base = f"{ntag}@{scope}" if scope else ntag
             gid = self._unique(page, base, ins.id, sheet_id, ins.bbox)
             loop = ins.loop or self.loop_names.get((page, ntag))
-            dup = gid[len(base):]  # '#2' for a second item with the same tag on this sheet
+            # An explicit loop already identifies the item, even if the tag is repeated.
+            dup = "" if normalize_tag(ins.loop) else gid[len(base):]
             if scope or dup:
                 isa = parse_isa_tag(ntag)
                 key = normalize_tag(loop) or (isa.loop_key if isa else None)
