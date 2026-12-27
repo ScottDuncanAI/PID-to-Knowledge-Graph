@@ -92,6 +92,45 @@ def test_duplicate_tag_on_one_sheet_gets_separate_nodes_and_loops():
     assert not any(n.type == "ControlLoop" for n in kg.nodes)  # two lone gauges are not a loop
 
 
+def test_same_tag_valves_follow_their_own_signals_even_when_listed_in_reverse():
+    for order in ("AB", "BA"):
+        p = page(1, "S-1",
+                 instruments=[{"id": f"T{x}", "tag": "LT-100"} for x in "AB"],
+                 components=[{"id": f"V{x}", "tag": "LV-100", "kind": "control_valve"} for x in order],
+                 signals=[{"from": f"T{x}", "to": f"V{x}", "purpose": "control"} for x in "AB"])
+        kg = build_graph([p], "t", "t")
+        first, second = ("LV-100", "LV-100#2") if order == "AB" else ("LV-100#2", "LV-100")
+        assert edges(kg, "MEMBER_OF") == {
+            ("LT-100", "LOOP:L-100"), (first, "LOOP:L-100"),
+            ("LT-100#2", "LOOP:L-100#2"), (second, "LOOP:L-100#2")}
+        assert edges(kg, "ACTUATES") == {("LT-100", first), ("LT-100#2", second)}
+        assert node(kg, second).attributes["loop_key"] == "L-100#2"
+
+
+def test_duplicate_valves_keep_the_sheet_scope_and_ordinal_without_signals():
+    def sheet(n):
+        return page(n, f"S-{n}", equipment=[{"id": "T", "tag": f"TK-{n}", "kind": "tank"}],
+                    instruments=[{"id": x, "tag": "LT-100", "measures": {"item": "T"}} for x in "AB"],
+                    components=[{"id": x, "tag": "LV-100", "kind": "control_valve"} for x in "CD"])
+    kg = build_graph([sheet(1), sheet(2)], "t", "t")
+    assert len([i for i in kg.issues if i["code"] == "duplicate_tag"]) == 4
+    assert edges(kg, "MEMBER_OF") == {
+        (f"{tag}@S-{n}{suffix}", f"LOOP:L-100@S-{n}{suffix}")
+        for tag in ("LT-100", "LV-100") for n in (1, 2) for suffix in ("", "#2")}
+
+
+def test_duplicate_tags_preserve_explicit_loop_assignments():
+    p = page(1, "S-1",
+             instruments=[{"id": f"T{x}", "tag": "LT-100", "loop": f"L-{x}"} for x in (1, 2)],
+             components=[{"id": f"V{x}", "tag": "LV-100", "kind": "control_valve", "loop": f"L-{x}"}
+                         for x in (2, 1)])
+    kg = build_graph([p], "t", "t")
+    assert edges(kg, "MEMBER_OF") == {
+        ("LT-100", "LOOP:L-1"), ("LV-100#2", "LOOP:L-1"),
+        ("LT-100#2", "LOOP:L-2"), ("LV-100", "LOOP:L-2")}
+
+
+
 def test_part_of_equipment_is_not_unconnected():
     from pidkg.qa import run_qa
 

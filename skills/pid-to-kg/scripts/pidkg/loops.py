@@ -86,6 +86,16 @@ def derive_loops(b: "GraphBuilder") -> None:
     for n in nodes.values():
         key = n.attributes.get("loop_key")
         if key and n.type in ("Instrument", "Component"):
+            # Repeated components and instruments may be listed in different orders.
+            # A direct signal can disambiguate copies of the same inferred loop.
+            if (n.type == "Component" and not n.attributes.get("loop")
+                    and n.id.split("#")[0] + "#2" in nodes):
+                inputs = {nodes[src].attributes.get("loop_key") for src in sig_in.get(n.id, [])
+                          if nodes[src].type == "Instrument"}
+                if len(inputs) == 1:
+                    source_key = inputs.pop()
+                    if source_key and source_key.split("#")[0] == key.split("#")[0]:
+                        key = n.attributes["loop_key"] = source_key
             groups[key][n.id] = _member_role(n)
 
     # 2. Refine with signals.
@@ -115,8 +125,8 @@ def derive_loops(b: "GraphBuilder") -> None:
         # on/off logic in a PLC that is not drawn as a controller).
         for sid in [m for m, r in members.items() if r in ("switch", "hand_switch", "transmitter", "alarm", "other")]:
             for target, via in _trace_outputs(sid, sig_out, nodes):
-                if _is_final(nodes[target]) and target not in members:
-                    members[target] = "final_element"
+                if _is_final(nodes[target]):
+                    members.setdefault(target, "final_element")
                     b._edge(sid, target, "ACTUATES", derived=True,
                             via=[nodes[r].label for r in via] or None)
 
